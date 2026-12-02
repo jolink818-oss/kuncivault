@@ -15,6 +15,10 @@ const statusMsg = document.getElementById('statusMsg');
 const mediaList = document.getElementById('mediaList');
 const filterSelect = document.getElementById('filterSelect');
 const lockNowBtn = document.getElementById('lockNowBtn');
+const viewerModal = document.getElementById('viewerModal');
+const viewerTitle = document.getElementById('viewerTitle');
+const viewerBody = document.getElementById('viewerBody');
+const closeViewerBtn = document.getElementById('closeViewerBtn');
 
 const memoryStore = new Map();
 
@@ -77,7 +81,13 @@ function isPinConfigured() {
   return Boolean(safeGetItem(PIN_HASH_KEY) && safeGetItem(PIN_SALT_KEY));
 }
 
+function closeViewer() {
+  if (viewerBody) viewerBody.innerHTML = '';
+  if (viewerModal) viewerModal.classList.add('hidden');
+}
+
 function showLockScreen() {
+  closeViewer();
   if (vaultScreen) vaultScreen.classList.add('hidden');
   if (lockScreen) lockScreen.classList.remove('hidden');
   if (pinInput) pinInput.value = '';
@@ -156,6 +166,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 lockNowBtn?.addEventListener('click', showLockScreen);
+closeViewerBtn?.addEventListener('click', closeViewer);
 
 function getMeta() {
   try {
@@ -166,7 +177,11 @@ function getMeta() {
 }
 
 function saveMeta(items) {
-  safeSetItem(META_KEY, JSON.stringify(items));
+  try {
+    safeSetItem(META_KEY, JSON.stringify(items));
+  } catch (_) {
+    if (statusMsg) statusMsg.textContent = 'Storan penuh untuk fail bersaiz besar.';
+  }
 }
 
 function fileToDataUrl(file) {
@@ -232,6 +247,31 @@ async function scanFileForFaces(file, isVideo) {
   return maxFaces;
 }
 
+function openMediaItem(item) {
+  if (!viewerModal || !viewerTitle || !viewerBody) return;
+  viewerTitle.innerHTML = `<strong>${item.name}</strong>`;
+  viewerBody.innerHTML = '';
+
+  if (item.type === 'video') {
+    const vid = document.createElement('video');
+    vid.src = item.dataUrl;
+    vid.controls = true;
+    vid.autoplay = true;
+    vid.style.width = '100%';
+    vid.style.borderRadius = '8px';
+    viewerBody.appendChild(vid);
+  } else {
+    const img = document.createElement('img');
+    img.src = item.dataUrl;
+    img.alt = item.name;
+    img.style.width = '100%';
+    img.style.borderRadius = '8px';
+    viewerBody.appendChild(img);
+  }
+
+  viewerModal.classList.remove('hidden');
+}
+
 importBtn?.addEventListener('click', async () => {
   const file = filePicker?.files?.[0];
   if (!file) {
@@ -255,7 +295,7 @@ importBtn?.addEventListener('click', async () => {
   saveMeta(items);
 
   if (filePicker) filePicker.value = '';
-  if (statusMsg) statusMsg.textContent = 'Selesai disimpan ke storan tempatan aplikasi.';
+  if (statusMsg) statusMsg.textContent = 'Selesai disimpan. Ketuk item untuk lihat.';
   renderList();
 });
 
@@ -273,15 +313,19 @@ function renderList() {
     return;
   }
 
-  mediaList.innerHTML = items.map((item) => {
+  mediaList.innerHTML = '';
+  items.forEach((item) => {
     const label = item.faceCount > 0 ? `Ada Muka (${item.faceCount})` : 'Tiada Muka';
-    return `
-      <div class="item">
-        <div><strong>${item.name}</strong> (${item.type})</div>
-        <span class="badge">${label}</span>
-      </div>
+    const div = document.createElement('div');
+    div.className = 'item';
+    div.style.cursor = 'pointer';
+    div.innerHTML = `
+      <div><strong>${item.name}</strong> (${item.type})</div>
+      <span class="badge">${label} · Ketuk untuk buka</span>
     `;
-  }).join('');
+    div.addEventListener('click', () => openMediaItem(item));
+    mediaList.appendChild(div);
+  });
 }
 
 filterSelect?.addEventListener('change', renderList);
