@@ -19,20 +19,65 @@ const mediaList = document.getElementById('mediaList');
 const filterSelect = document.getElementById('filterSelect');
 const lockNowBtn = document.getElementById('lockNowBtn');
 
+const memoryStore = new Map();
+
+function safeGetItem(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch (_) {
+    return memoryStore.get(key) ?? null;
+  }
+}
+
+function safeSetItem(key, value) {
+  memoryStore.set(key, value);
+  try {
+    window.localStorage.setItem(key, value);
+  } catch (_) {
+    // Teruskan guna memoryStore jika localStorage disekat oleh WebView
+  }
+}
+
 function randomSaltBase64() {
   const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
+  if (window.crypto && window.crypto.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
   return btoa(String.fromCharCode(...bytes));
 }
 
+function fallbackHashHex(text) {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(16, '0');
+}
+
 async function sha256Hex(text) {
-  const data = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    if (window.crypto && window.crypto.subtle && typeof TextEncoder !== 'undefined') {
+      const data = new TextEncoder().encode(text);
+      const digest = await window.crypto.subtle.digest('SHA-256', data);
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch (_) {
+    // Guna fallback jika crypto.subtle tidak tersedia pada konteks tertentu
+  }
+  return fallbackHashHex(text);
 }
 
 function isPinConfigured() {
-  return Boolean(localStorage.getItem(PIN_HASH_KEY) && localStorage.getItem(PIN_SALT_KEY));
+  return Boolean(safeGetItem(PIN_HASH_KEY) && safeGetItem(PIN_SALT_KEY));
 }
 
 function showLockScreen() {
@@ -58,30 +103,51 @@ function openVault() {
   renderList();
 }
 
-pinSubmitBtn.addEventListener('click', async () => {
-  const pin = pinInput.value.trim();
-  if (!/^\d{6}$/.test(pin)) {
-    pinMsg.textContent = 'PIN mesti tepat 6 digit nombor.';
-    return;
+pinInput.addEventListener('input', () => {
+  pinInput.value = pinInput.value.replace(/\D/g, '').slice(0, 6);
+});
+
+async function handlePinSubmit() {
+  pinSubmitBtn.disabled = true;
+  pinMsg.textContent = '';
+
+  try {
+    const pin = pinInput.value.replace(/\D/g, '');
+    if (!/^\d{6}$/.test(pin)) {
+      pinMsg.textContent = 'PIN mesti tepat 6 digit nombor.';
+      return;
+    }
+
+    if (!isPinConfigured()) {
+      const salt = randomSaltBase64();
+      const hash = await sha256Hex(`${salt}:${pin}`);
+      safeSetItem(PIN_SALT_KEY, salt);
+      safeSetItem(PIN_HASH_KEY, hash);
+      openVault();
+      return;
+    }
+
+    const salt = safeGetItem(PIN_SALT_KEY);
+    const savedHash = safeGetItem(PIN_HASH_KEY);
+    const inputHash = await sha256Hex(`${salt}:${pin}`);
+
+    if (inputHash === savedHash) {
+      openVault();
+    } else {
+      pinMsg.textContent = 'PIN salah. Cuba lagi.';
+    }
+  } catch (err) {
+    pinMsg.textContent = `Ralat semasa memproses PIN: ${err?.message || 'cubaan gagal'}`;
+  } finally {
+    pinSubmitBtn.disabled = false;
   }
+}
 
-  if (!isPinConfigured()) {
-    const salt = randomSaltBase64();
-    const hash = await sha256Hex(`${salt}:${pin}`);
-    localStorage.setItem(PIN_SALT_KEY, salt);
-    localStorage.setItem(PIN_HASH_KEY, hash);
-    openVault();
-    return;
-  }
-
-  const salt = localStorage.getItem(PIN_SALT_KEY);
-  const savedHash = localStorage.getItem(PIN_HASH_KEY);
-  const inputHash = await sha256Hex(`${salt}:${pin}`);
-
-  if (inputHash === savedHash) {
-    openVault();
-  } else {
-    pinMsg.textContent = 'PIN salah. Cuba lagi.';
+pinSubmitBtn.addEventListener('click', handlePinSubmit);
+pinInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    handlePinSubmit();
   }
 });
 
@@ -94,11 +160,15 @@ document.addEventListener('visibilitychange', () => {
 lockNowBtn.addEventListener('click', showLockScreen);
 
 function getMeta() {
-  return JSON.parse(localStorage.getItem(META_KEY) || '[]');
+  try {
+    return JSON.parse(safeGetItem(META_KEY) || '[]');
+  } catch (_) {
+    return [];
+  }
 }
 
 function saveMeta(items) {
-  localStorage.setItem(META_KEY, JSON.stringify(items));
+  safeSetItem(META_KEY, JSON.stringify(items));
 }
 
 function fileToBase64(file) {
@@ -134,7 +204,6 @@ async function scanFileForFaces(file, isVideo) {
     return count;
   }
 
-  // Sampel bingkai video setiap 1.5 saat
   const url = URL.createObjectURL(file);
   const video = document.createElement('video');
   video.src = url;
