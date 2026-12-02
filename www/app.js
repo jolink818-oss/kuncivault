@@ -1,6 +1,3 @@
-import { Capacitor } from '@capacitor/core';
-import { Filesystem, Directory } from '@capacitor/filesystem';
-
 const PIN_HASH_KEY = 'kv_pin_hash';
 const PIN_SALT_KEY = 'kv_pin_salt';
 const META_KEY = 'kv_media_meta';
@@ -34,7 +31,7 @@ function safeSetItem(key, value) {
   try {
     window.localStorage.setItem(key, value);
   } catch (_) {
-    // Teruskan guna memoryStore jika localStorage disekat oleh WebView
+    // Guna memoryStore jika localStorage tidak tersedia
   }
 }
 
@@ -71,7 +68,7 @@ async function sha256Hex(text) {
       return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
     }
   } catch (_) {
-    // Guna fallback jika crypto.subtle tidak tersedia pada konteks tertentu
+    // Guna fallback jika crypto.subtle tidak disokong
   }
   return fallbackHashHex(text);
 }
@@ -81,40 +78,41 @@ function isPinConfigured() {
 }
 
 function showLockScreen() {
-  vaultScreen.classList.add('hidden');
-  lockScreen.classList.remove('hidden');
-  pinInput.value = '';
-  pinMsg.textContent = '';
+  if (vaultScreen) vaultScreen.classList.add('hidden');
+  if (lockScreen) lockScreen.classList.remove('hidden');
+  if (pinInput) pinInput.value = '';
+  if (pinMsg) pinMsg.textContent = '';
 
   if (isPinConfigured()) {
-    lockTitle.textContent = 'Masukkan PIN 6-Digit';
-    lockDesc.textContent = 'Sahkan PIN untuk membuka peti simpanan.';
-    pinSubmitBtn.textContent = 'Buka Kunci';
+    if (lockTitle) lockTitle.textContent = 'Masukkan PIN 6-Digit';
+    if (lockDesc) lockDesc.textContent = 'Sahkan PIN untuk membuka peti simpanan.';
+    if (pinSubmitBtn) pinSubmitBtn.textContent = 'Buka Kunci';
   } else {
-    lockTitle.textContent = 'Tetapkan PIN 6-Digit';
-    lockDesc.textContent = 'Cipta 6 digit nombor rahsia untuk kali pertama.';
-    pinSubmitBtn.textContent = 'Simpan PIN';
+    if (lockTitle) lockTitle.textContent = 'Tetapkan PIN 6-Digit';
+    if (lockDesc) lockDesc.textContent = 'Cipta 6 digit nombor rahsia untuk kali pertama.';
+    if (pinSubmitBtn) pinSubmitBtn.textContent = 'Simpan PIN';
   }
 }
 
 function openVault() {
-  lockScreen.classList.add('hidden');
-  vaultScreen.classList.remove('hidden');
+  if (lockScreen) lockScreen.classList.add('hidden');
+  if (vaultScreen) vaultScreen.classList.remove('hidden');
   renderList();
 }
 
-pinInput.addEventListener('input', () => {
+pinInput?.addEventListener('input', () => {
   pinInput.value = pinInput.value.replace(/\D/g, '').slice(0, 6);
 });
 
 async function handlePinSubmit() {
+  if (!pinSubmitBtn || !pinInput) return;
   pinSubmitBtn.disabled = true;
-  pinMsg.textContent = '';
+  if (pinMsg) pinMsg.textContent = '';
 
   try {
     const pin = pinInput.value.replace(/\D/g, '');
     if (!/^\d{6}$/.test(pin)) {
-      pinMsg.textContent = 'PIN mesti tepat 6 digit nombor.';
+      if (pinMsg) pinMsg.textContent = 'PIN mesti tepat 6 digit nombor.';
       return;
     }
 
@@ -133,18 +131,18 @@ async function handlePinSubmit() {
 
     if (inputHash === savedHash) {
       openVault();
-    } else {
+    } else if (pinMsg) {
       pinMsg.textContent = 'PIN salah. Cuba lagi.';
     }
   } catch (err) {
-    pinMsg.textContent = `Ralat semasa memproses PIN: ${err?.message || 'cubaan gagal'}`;
+    if (pinMsg) pinMsg.textContent = `Ralat: ${err?.message || 'gagal memproses PIN'}`;
   } finally {
     pinSubmitBtn.disabled = false;
   }
 }
 
-pinSubmitBtn.addEventListener('click', handlePinSubmit);
-pinInput.addEventListener('keydown', (e) => {
+pinSubmitBtn?.addEventListener('click', handlePinSubmit);
+pinInput?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     handlePinSubmit();
@@ -152,12 +150,12 @@ pinInput.addEventListener('keydown', (e) => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && !vaultScreen.classList.contains('hidden')) {
+  if (document.hidden && vaultScreen && !vaultScreen.classList.contains('hidden')) {
     showLockScreen();
   }
 });
 
-lockNowBtn.addEventListener('click', showLockScreen);
+lockNowBtn?.addEventListener('click', showLockScreen);
 
 function getMeta() {
   try {
@@ -171,10 +169,10 @@ function saveMeta(items) {
   safeSetItem(META_KEY, JSON.stringify(items));
 }
 
-function fileToBase64(file) {
+function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.onload = () => resolve(String(reader.result));
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
@@ -234,44 +232,35 @@ async function scanFileForFaces(file, isVideo) {
   return maxFaces;
 }
 
-importBtn.addEventListener('click', async () => {
-  const file = filePicker.files?.[0];
+importBtn?.addEventListener('click', async () => {
+  const file = filePicker?.files?.[0];
   if (!file) {
-    statusMsg.textContent = 'Sila pilih gambar atau video dahulu.';
+    if (statusMsg) statusMsg.textContent = 'Sila pilih gambar atau video dahulu.';
     return;
   }
 
-  statusMsg.textContent = 'Menyalin ke folder dalaman & mengimbas muka...';
+  if (statusMsg) statusMsg.textContent = 'Menyimpan & mengimbas muka...';
   const isVideo = file.type.startsWith('video/');
-  const fileName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-  const base64Data = await fileToBase64(file);
-
-  if (Capacitor.isNativePlatform()) {
-    await Filesystem.writeFile({
-      path: `vault/${fileName}`,
-      data: base64Data,
-      directory: Directory.Data,
-      recursive: true
-    });
-  }
-
+  const dataUrl = await fileToDataUrl(file);
   const faceCount = await scanFileForFaces(file, isVideo);
+
   const items = getMeta();
   items.unshift({
-    id: Date.now().toString(),
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     name: file.name,
-    storedPath: `vault/${fileName}`,
+    dataUrl,
     type: isVideo ? 'video' : 'image',
     faceCount
   });
   saveMeta(items);
 
-  filePicker.value = '';
-  statusMsg.textContent = 'Selesai disimpan ke storan dalaman aplikasi.';
+  if (filePicker) filePicker.value = '';
+  if (statusMsg) statusMsg.textContent = 'Selesai disimpan ke storan tempatan aplikasi.';
   renderList();
 });
 
 function renderList() {
+  if (!mediaList || !filterSelect) return;
   const filter = filterSelect.value;
   const items = getMeta().filter((item) => {
     if (filter === 'has_face') return item.faceCount > 0;
@@ -295,5 +284,5 @@ function renderList() {
   }).join('');
 }
 
-filterSelect.addEventListener('change', renderList);
+filterSelect?.addEventListener('change', renderList);
 showLockScreen();
